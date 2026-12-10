@@ -1,0 +1,5 @@
+# Batch config for CROWN MPC
+# Format: image_id,true_label,target_label
+# Generated from plaintext CROWN results
+0,3,6
+3,0,4

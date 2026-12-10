@@ -8,3 +8,9 @@ venv/
 /**/images/
 /**/labels.txt
 /**/weights.pt
+
+# Allow CROWN benchmark data
+!/shark_crown_ml/crown_mpc_data/**/weights/weights.dat
+!/shark_crown_ml/crown_mpc_data/**/images/
+!/shark_crown_ml/crown_mpc_data/**/images/**
+!/shark_crown_ml/crown_mpc_data/**/labels.txt
