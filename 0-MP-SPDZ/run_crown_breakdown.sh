@@ -35,6 +35,7 @@ EPS="${CROWN_EPS:-0.015}"
 CROWN_DATA_BASE="${CROWN_DATA_BASE:-/usr/src/crown/shark_sh/shark_crown_ml/crown_mpc_data}"
 FAKE_PREP_SIZE="${FAKE_PREP_SIZE:-100000000}"
 OUT_ROOT="crown-results-breakdown/${PROTOCOL_DIR}/${STRATEGY}"
+TMPD="crown-results-breakdown/.tmp"; mkdir -p "$TMPD"   # compile / Fake-Offline logs
 
 # ==================== Models ====================
 # Format: num_layers hidden_dim input_dim output_dim data_folder
@@ -104,7 +105,7 @@ for MODEL in $MODELS; do
     COMPILE_CMD="./compile.py -R $RING $MPC_SOURCE $NUM_LAYERS $LAYER_DIMS"
     echo "[compile] $COMPILE_CMD  (may take a few minutes)"
     SECONDS=0
-    python3 $COMPILE_CMD > /tmp/crown_breakdown_compile.txt 2>&1 || { cat /tmp/crown_breakdown_compile.txt; exit 1; }
+    python3 $COMPILE_CMD > "$TMPD/compile.txt" 2>&1 || { cat "$TMPD/compile.txt"; exit 1; }
     PROGRAM_NAME="crown_elemwise_prof-${NUM_LAYERS}"
     for d in $LAYER_DIMS; do PROGRAM_NAME="${PROGRAM_NAME}-${d}"; done
 
@@ -113,8 +114,8 @@ for MODEL in $MODELS; do
     SECONDS=0
     df -h . | tail -1 | awk '{print "  disk free: " $4}'
     ./Fake-Offline.x "$N_PARTIES" --default "$FAKE_PREP_SIZE" --program "$PROGRAM_NAME" \
-        > /tmp/crown_breakdown_fake.txt 2>&1 \
-        || { echo "ERROR: Fake-Offline.x failed (disk full?):"; tail -5 /tmp/crown_breakdown_fake.txt; exit 1; }
+        > "$TMPD/fake_offline.txt" 2>&1 \
+        || { echo "ERROR: Fake-Offline.x failed (disk full?):"; tail -5 "$TMPD/fake_offline.txt"; exit 1; }
     echo "[fake preprocessing] done in ${SECONDS}s, $(du -sh Player-Data | cut -f1) in Player-Data/"
 
     for NET in $NETWORKS; do
