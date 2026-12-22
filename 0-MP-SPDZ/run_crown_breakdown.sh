@@ -52,13 +52,18 @@ NETWORK_CONFIGS["WAN_10ms_500Mbps"]="10ms 500Mbit"
 NETWORK_CONFIGS["WAN_40ms_600Mbps"]="20ms 600Mbit"
 NETWORKS="${NETWORKS:-LAN WAN_1ms_1Gbps}"
 
+# sudo only if needed (root in Docker usually has no sudo)
+if [ "$(id -u)" = 0 ]; then SUDO=""; else SUDO="sudo"; fi
+command -v tc > /dev/null || { echo "ERROR: 'tc' not found (install iproute2); netem is needed for LAN/WAN"; exit 1; }
+
 setup_network() {
     local p=(${NETWORK_CONFIGS[$1]})
-    sudo tc qdisc del dev lo root 2>/dev/null || true
-    sudo tc qdisc add dev lo root netem delay "${p[0]}" rate "${p[1]}"
+    $SUDO tc qdisc del dev lo root 2>/dev/null || true
+    $SUDO tc qdisc add dev lo root netem delay "${p[0]}" rate "${p[1]}" \
+        || { echo "ERROR: tc netem failed (needs root / NET_ADMIN, e.g. docker run --cap-add=NET_ADMIN)"; exit 1; }
     echo "  network $1: delay ${p[0]} (one-way), rate ${p[1]}"
 }
-cleanup_network() { sudo tc qdisc del dev lo root 2>/dev/null || true; }
+cleanup_network() { $SUDO tc qdisc del dev lo root 2>/dev/null || true; }
 trap cleanup_network EXIT
 
 for net in $NETWORKS; do
@@ -106,7 +111,10 @@ for MODEL in $MODELS; do
     echo "[compile] done in ${SECONDS}s"
     echo "[fake preprocessing] Fake-Offline.x -> Player-Data/ (not timed; can take minutes and several GB)"
     SECONDS=0
-    ./Fake-Offline.x "$N_PARTIES" --default "$FAKE_PREP_SIZE" --program "$PROGRAM_NAME" > /dev/null 2>&1
+    df -h . | tail -1 | awk '{print "  disk free: " $4}'
+    ./Fake-Offline.x "$N_PARTIES" --default "$FAKE_PREP_SIZE" --program "$PROGRAM_NAME" \
+        > /tmp/crown_breakdown_fake.txt 2>&1 \
+        || { echo "ERROR: Fake-Offline.x failed (disk full?):"; tail -5 /tmp/crown_breakdown_fake.txt; exit 1; }
     echo "[fake preprocessing] done in ${SECONDS}s, $(du -sh Player-Data | cut -f1) in Player-Data/"
 
     for NET in $NETWORKS; do
