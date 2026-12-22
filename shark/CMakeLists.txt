@@ -116,6 +116,10 @@ foreach (benchmark IN LISTS BENCHMARKS)
     target_link_libraries(benchmark-${benchmark} ${PROJECT_NAME})
 endforeach()
 
+# CROWN online cost breakdown (comparison / selection / reciprocal / linear)
+add_executable(benchmark-crown-breakdown benchmarks/crown/crowntest_breakdown.cpp)
+target_link_libraries(benchmark-crown-breakdown ${PROJECT_NAME})
+
 set (MICROBENCHMARKS
     relu
     spline
