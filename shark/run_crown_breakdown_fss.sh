@@ -6,7 +6,7 @@ set -e
 #
 # Program: benchmarks/crown/crowntest_breakdown.cpp  (same computation as
 #          crowntest.cpp; build target benchmark-crown-breakdown)
-# Categories: Comparison (drelu), Selection (select), Reciprocal, Linear (rest)
+# Categories: Comparison (drelu), Selection (select), Reciprocal, Truncation (ars), Linear (rest)
 #
 # For each model: the dealer generates keys once (not timed); for each network
 # the server and client run the online phase with that network on lo (tc netem).
@@ -123,7 +123,8 @@ input:         image $IMAGE_ID, true label $TRUE_LABEL, target label $TARGET_LAB
 network:       $NET (tc netem on lo: delay ${NP[0]} one-way, rate ${NP[1]})
 threads:       OMP_NUM_THREADS=$THREADS
 binary:        $BIN
-categories:    Comparison = drelu, Selection = select, Reciprocal = LUT + 3 Newton + num*inv,
+categories:    Comparison = drelu, Selection = select, Reciprocal = LUT + 3 Newton + num*inv (incl. its ars),
+               Truncation = ars outside the reciprocal,
                Linear = Total - others; MB = bytes sent + received by the server
 EOF
         grep -E "RAW LB|MPC LB|MPC UB" "$OUT/server.txt" | sed 's/^/  /'

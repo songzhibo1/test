@@ -5,8 +5,9 @@
 //   Comparison  every drelu (x > 0) -- incl. those inside |x| = relu(x)+relu(-x)
 //   Selection   every select (pick x or 0 by the drelu bit)
 //   Reciprocal  reciprocal LUT + 3 Newton iterations + num * (1/den)
-//   Linear      everything else in the CROWN computation (matmul, mul, ars, ...)
-//               = Total - (Comparison + Selection + Reciprocal)
+//   Truncation  ars after fixed-point mul/matmul (DCF-based in SHARK), outside the reciprocal
+//   Linear      everything else in the CROWN computation (matmul, mul, add, ...)
+//               = Total - (Comparison + Selection + Reciprocal + Truncation)
 // relu = drelu + select exactly as in src/protocols/relu.cpp, so keys and
 // results are identical to crowntest.cpp.
 // Output (server/client, non-dealer):  BREAKDOWN,<category>,<seconds>,<MB sent+recv>
@@ -60,6 +61,13 @@ struct CatT {
         g_cat_depth--;
     }
 };
+
+// truncation after fixed-point multiplication (ars = DCF-based protocol in SHARK);
+// inside the reciprocal block it is charged to Reciprocal (outermost category wins)
+shark::span<u64> ars_t(const shark::span<u64>& x, int fbits) {
+    CatT t("Truncation");
+    return ars::call(x, fbits);
+}
 
 // relu split into its two protocol calls (same order as relu::call)
 shark::span<u64> relu_split(const shark::span<u64>& x) {
@@ -162,14 +170,14 @@ shark::span<u64> newton_refine_reciprocal(shark::span<u64>& a, shark::span<u64>&
     size_t size = a.size();
 
     auto ax = mul::call(a, x_n);
-    ax = ars::call(ax, f);
+    ax = ars_t(ax, f);
 
     shark::span<u64> two_vec(size);
     for (size_t i = 0; i < size; ++i) two_vec[i] = two_share[0];
     auto diff = secure_sub(two_vec, ax);
 
     auto x_next = mul::call(x_n, diff);
-    return ars::call(x_next, f);
+    return ars_t(x_next, f);
 }
 
 shark::span<u64> improved_reciprocal(shark::span<u64>& a, shark::span<u64>& two_share, int iterations = 1) {
@@ -211,7 +219,7 @@ shark::span<u64> compute_alpha_secure(shark::span<u64>& U, shark::span<u64>& L,
         CatT t("Reciprocal");
         auto den_inv = improved_reciprocal(den, two_share, 3);
         alpha = mul::call(num, den_inv);
-        alpha = ars::call(alpha, f);
+        alpha = ars_t(alpha, f);
     }
 
     return secure_clamp_upper_1(alpha, one_share);
@@ -233,7 +241,7 @@ shark::span<u64> scale_matrix_by_alpha(shark::span<u64>& W, shark::span<u64>& al
 
     // 单次向量化乘法
     auto result = mul::call(W, alpha_expanded);
-    return ars::call(result, f);
+    return ars_t(result, f);
 }
 
 // 优化: 向量化点积
@@ -241,7 +249,7 @@ shark::span<u64> scale_matrix_by_alpha(shark::span<u64>& W, shark::span<u64>& al
 shark::span<u64> dot_product(shark::span<u64>& A, shark::span<u64>& B, int size) {
     // 向量化乘法
     auto prod = mul::call(A, B);
-    prod = ars::call(prod, f);
+    prod = ars_t(prod, f);
 
     // 本地求和 (秘密份额的加法可以本地完成)
     shark::span<u64> result(1);
@@ -292,7 +300,7 @@ shark::span<u64> compute_lb_correction_vec(shark::span<u64>& A, shark::span<u64>
 
     // 向量化乘法
     auto correction_vec = mul::call(relu_neg_A, relu_neg_LB);
-    correction_vec = ars::call(correction_vec, f);
+    correction_vec = ars_t(correction_vec, f);
 
     // 本地求和
     shark::span<u64> result(1);
@@ -313,7 +321,7 @@ shark::span<u64> compute_ub_correction_vec(shark::span<u64>& A, shark::span<u64>
 
     // 向量化乘法
     auto correction_vec = mul::call(relu_A, relu_neg_LB);
-    correction_vec = ars::call(correction_vec, f);
+    correction_vec = ars_t(correction_vec, f);
 
     // 本地求和
     shark::span<u64> result(1);
@@ -348,7 +356,7 @@ shark::span<u64> compute_lb_correction_matrix(shark::span<u64>& A, shark::span<u
 
     // 单次向量化乘法
     auto correction_matrix = mul::call(relu_neg_A, relu_neg_LB_expanded);
-    correction_matrix = ars::call(correction_matrix, f);
+    correction_matrix = ars_t(correction_matrix, f);
 
     // 本地按行求和
     shark::span<u64> corrections(rows);
@@ -382,7 +390,7 @@ shark::span<u64> compute_ub_correction_matrix(shark::span<u64>& A, shark::span<u
 
     // 单次向量化乘法
     auto correction_matrix = mul::call(relu_A, relu_neg_LB_expanded);
-    correction_matrix = ars::call(correction_matrix, f);
+    correction_matrix = ars_t(correction_matrix, f);
 
     // 本地按行求和
     shark::span<u64> corrections(rows);
@@ -453,7 +461,7 @@ public:
         int in_dim = layer.input_dim;
 
         auto Ax0 = matmul::call(out_dim, in_dim, 1, layer.W, x0);
-        Ax0 = ars::call(Ax0, f);
+        Ax0 = ars_t(Ax0, f);
         record_value("Layer0_Ax0", Ax0, 0);
 
         auto W_abs = secure_abs(layer.W);
@@ -462,7 +470,7 @@ public:
 
         auto eps_vec = broadcast_scalar(eps_share, out_dim);
         auto radius = mul::call(dualnorm, eps_vec);
-        radius = ars::call(radius, f);
+        radius = ars_t(radius, f);
         radius = relu_split(radius);
         record_value("Layer0_radius", radius, 0);
 
@@ -515,11 +523,11 @@ public:
             ub_corr_total = add::call(ub_corr_total, ub_c);
 
             auto Ab = matmul::call(out_dim, layers[i].output_dim, 1, A_prop, layers[i].b);
-            Ab = ars::call(Ab, f);
+            Ab = ars_t(Ab, f);
             constants = add::call(constants, Ab);
 
             A_prop = matmul::call(out_dim, layers[i].output_dim, layers[i].input_dim, A_prop, layers[i].W);
-            A_prop = ars::call(A_prop, f);
+            A_prop = ars_t(A_prop, f);
         }
 
         record_value("Layer" + std::to_string(layer_idx) + "_constants", constants, layer_idx);
@@ -527,7 +535,7 @@ public:
         record_value("Layer" + std::to_string(layer_idx) + "_ub_corr", ub_corr_total, layer_idx);
 
         auto Ax0 = matmul::call(out_dim, input_dim, 1, A_prop, x0);
-        Ax0 = ars::call(Ax0, f);
+        Ax0 = ars_t(Ax0, f);
         record_value("Layer" + std::to_string(layer_idx) + "_Ax0", Ax0, layer_idx);
 
         auto A_abs = secure_abs(A_prop);
@@ -536,7 +544,7 @@ public:
 
         auto eps_vec = broadcast_scalar(eps_share, out_dim);
         auto radius = mul::call(dualnorm, eps_vec);
-        radius = ars::call(radius, f);
+        radius = ars_t(radius, f);
         radius = relu_split(radius);
         record_value("Layer" + std::to_string(layer_idx) + "_radius", radius, layer_idx);
 
@@ -585,7 +593,7 @@ public:
         // 我们需要计算 W_diff[i] = sum_j W[j * in_dim + i] * diff_vec[j]
         // 这等价于 matmul(1, output_dim, in_dim, diff_vec, W)，结果是 1 x in_dim
         auto W_diff = matmul::call(1, last_layer.output_dim, in_dim, diff_vec, last_layer.W);
-        W_diff = ars::call(W_diff, f);
+        W_diff = ars_t(W_diff, f);
         record_value("Final_W_diff", W_diff, -1);
 
         // 优化: 向量化计算 b_diff
@@ -603,7 +611,7 @@ public:
             // A_prop: in_dim 向量, alpha: output_dim 向量
             // 需要 A_prop[k] *= alpha[k]
             auto A_scaled = mul::call(A_prop, layer_bounds[i].alpha);
-            A_prop = ars::call(A_scaled, f);
+            A_prop = ars_t(A_scaled, f);
 
             if (i == last_idx - 1) {
                 record_value("Final_A_final", A_prop, -1);
@@ -629,7 +637,7 @@ public:
             constants[0] += Ab[0];
 
             auto A_next = matmul::call(1, layers[i].output_dim, layers[i].input_dim, A_prop, layers[i].W);
-            A_next = ars::call(A_next, f);
+            A_next = ars_t(A_next, f);
 
             shark::span<u64> A_next_vec(layers[i].input_dim);
             for(int k=0; k<layers[i].input_dim; ++k) A_next_vec[k] = A_next[k];
@@ -641,7 +649,7 @@ public:
         auto Ax0 = dot_product(A_prop, x0, input_dim);
         auto dualnorm = sum_abs(A_prop, input_dim);
         auto radius = mul::call(dualnorm, eps_share);
-        radius = ars::call(radius, f);
+        radius = ars_t(radius, f);
         radius = relu_split(radius);
 
         record_value("Final_Ax0", Ax0, -1);
@@ -867,9 +875,9 @@ int main(int argc, char **argv) {
         shark::utils::print_all_timers();
         {
             double s = 0, b = 0;
-            for (auto& k : {"Comparison", "Selection", "Reciprocal"}) { s += g_cat[k].sec; b += g_cat[k].bytes; }
+            for (auto& k : {"Comparison", "Selection", "Reciprocal", "Truncation"}) { s += g_cat[k].sec; b += g_cat[k].bytes; }
             std::cout << std::fixed << std::setprecision(6);
-            for (auto& k : {"Linear", "Comparison", "Selection", "Reciprocal"}) {
+            for (auto& k : {"Linear", "Comparison", "Selection", "Reciprocal", "Truncation"}) {
                 double sec = std::string(k) == "Linear" ? bd_total - s : g_cat[k].sec;
                 double by  = std::string(k) == "Linear" ? bd_total_b - b : g_cat[k].bytes;
                 std::cout << "BREAKDOWN," << k << "," << sec << "," << by / 1048576.0 << std::endl;
