@@ -12,6 +12,8 @@ Timers (printed with -v as "TimeN = s (MB, rounds)"):
     3 Reciprocal    U / (U - L + eps_s)   (FPDiv, incl. its internal ops)
     4 Selection     if_else for alpha / unstable mask / sign-split corrections
     5 Abs           |x| in the dual norm ||A||_1 (comparison + select)
+    6   Abs: cmp    sub-timer of 5, the x > 0 part
+    7   Abs: sel    sub-timer of 5, the select part
     9 Total         all CROWN computation (after inputs, before reveal)
 
 Compile:
@@ -76,6 +78,7 @@ print_ln("Data loaded: %s layers, input_dim=%s", num_layers, input_dim)
 # Each category runs as its own phase (timers are basic-block barriers in
 # MP-SPDZ, so per-element timers would destroy round merging).
 T_LIN, T_CMP, T_REC, T_SEL, T_ABS = 1, 2, 3, 4, 5
+T_ABS_CMP, T_ABS_SEL = 6, 7   # sub-timers inside 5 (abs = comparison + selection)
 
 class phase:
     def __init__(self, t): self.t = t
@@ -88,13 +91,22 @@ def row_l1_norms(M, rows, ncols):
     """||M[i,:]||_1 for all rows: abs = comparison + select (timer 5)."""
     absM = sfix.Matrix(rows, ncols)
     norms = sfix.Array(rows)
-    with phase(T_ABS):
+    pos = sint.Matrix(rows, ncols)
+    start_timer(T_ABS)
+    with phase(T_ABS_CMP):          # abs, comparison part: x > 0
+        @for_range_opt(rows)
+        def _(i):
+            @for_range_opt(ncols)
+            def _(j, i=i):
+                pos[i][j] = (M[i][j] > 0)
+    with phase(T_ABS_SEL):          # abs, selection part: x or -x
         @for_range_opt(rows)
         def _(i):
             @for_range_opt(ncols)
             def _(j, i=i):
                 x = M[i][j]
-                absM[i][j] = (x > 0).if_else(x, -x)
+                absM[i][j] = pos[i][j].if_else(x, -x)
+    stop_timer(T_ABS)
     with phase(T_LIN):
         @for_range_opt(rows)
         def _(i):
