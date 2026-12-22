@@ -1,0 +1,56 @@
+"""
+crown_trunc_bench.mpc -- stand-alone cost of fixed-point truncation in Semi2k.
+
+Same settings as crown_elemwise.mpc (sfix(24,56), -R 192, probabilistic
+truncation, edaBits). N sfix products are split into
+    Timer 1  multiplication only   (x.mul_no_reduce(y): secret product, no truncation)
+    Timer 2  truncation only       (.reduce_after_mul(): the truncation every sfix mul inserts)
+    Timer 3  full sfix mul         (x * y, = Timer 1 + Timer 2, cross-check)
+N = number of truncations the compiler reports for the CROWN program
+("... integer probabilistic truncations").
+
+Compile:  ./compile.py -R 192 crown/crown_trunc_bench <N> [<batch>]
+          batch = truncations per call (default N: one vectorized call);
+          a smaller batch runs N/batch sequential calls (more rounds, like CROWN)
+Run:      Scripts/semi2k.sh crown_trunc_bench-<N>[-<batch>] -F -v
+"""
+
+program.use_trunc_pr = True
+program.use_edabit(True)
+program.options_from_args()
+
+sfix.set_precision(24, 56)
+
+N = int(program.args[1])
+B = int(program.args[2]) if len(program.args) > 2 else N
+R = max(1, N // B)          # N is rounded down to a multiple of batch
+print('trunc bench: N=%d batch=%d calls=%d (measured truncations per timer: %d)' % (N, B, R, R * B))
+
+x = sfix._new(sint(int(0.37 * 2 ** 24), size=B))
+y = sfix._new(sint(int(-1.25 * 2 ** 24), size=B))
+acc = sfix.Array(B)
+
+# Timer 1: products without truncation
+prods = sint.Matrix(R, B)
+start_timer(1)
+@for_range_opt(R)
+def _(r):
+    prods[r].assign_vector(x.mul_no_reduce(y).v)
+stop_timer(1)
+
+# Timer 2: truncation of those products
+start_timer(2)
+@for_range_opt(R)
+def _(r):
+    p = x.unreduced(prods[r].get_vector())
+    acc.assign_vector(p.reduce_after_mul())
+stop_timer(2)
+
+# Timer 3: full sfix multiplication (product + truncation), cross-check
+start_timer(3)
+@for_range_opt(R)
+def _(r):
+    acc.assign_vector(x * y)
+stop_timer(3)
+
+print_ln('check: %s (expect %s)', acc[0].reveal(), 0.37 * -1.25)
