@@ -2,7 +2,8 @@
 """Collect crown-results-breakdown/<protocol>/<strategy>/<model>/<network>/breakdown.csv
 into <strategy dir>/summary.csv and draw a stacked-bar figure (summary.pdf/.png).
 
-Usage: python3 crown_breakdown_summary.py crown-results-breakdown/semi2k-online_2pc/crown_elemwise
+Usage (from MP-SPDZ root):
+  python3 crown-results-breakdown/crown_breakdown_summary.py crown-results-breakdown/semi2k-online_2pc/crown_elemwise
 """
 import csv
 import os

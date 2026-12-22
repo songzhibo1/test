@@ -79,7 +79,7 @@ for MODEL in $MODELS; do
 
     # ---- one fixed input per model: first data line of its batch_config.txt ----
     BATCH_CFG="${CROWN_DATA_BASE}/${DATA_FOLDER}/batch_config.txt"
-    QUERY="$(grep -v '^#' "$BATCH_CFG" | grep -m1 ',')"
+    QUERY="$(tr -d '\r' < "$BATCH_CFG" | grep -v '^#' | grep -m1 ',')"   # tolerate CRLF files
     IFS=, read -r IMAGE_ID TRUE_LABEL TARGET_LABEL <<< "$QUERY"
     WEIGHTS_FILE="${CROWN_DATA_BASE}/${DATA_FOLDER}/weights/weights.dat"
     INPUT_FILE="${CROWN_DATA_BASE}/${DATA_FOLDER}/images/${IMAGE_ID}.bin"
@@ -97,11 +97,17 @@ for MODEL in $MODELS; do
         --num-parties "$N_PARTIES" --output-dir Player-Data
 
     COMPILE_CMD="./compile.py -R $RING $MPC_SOURCE $NUM_LAYERS $LAYER_DIMS"
+    echo "[compile] $COMPILE_CMD  (may take a few minutes)"
+    SECONDS=0
     python3 $COMPILE_CMD > /tmp/crown_breakdown_compile.txt 2>&1 || { cat /tmp/crown_breakdown_compile.txt; exit 1; }
     PROGRAM_NAME="crown_elemwise_prof-${NUM_LAYERS}"
     for d in $LAYER_DIMS; do PROGRAM_NAME="${PROGRAM_NAME}-${d}"; done
 
+    echo "[compile] done in ${SECONDS}s"
+    echo "[fake preprocessing] Fake-Offline.x -> Player-Data/ (not timed; can take minutes and several GB)"
+    SECONDS=0
     ./Fake-Offline.x "$N_PARTIES" --default "$FAKE_PREP_SIZE" --program "$PROGRAM_NAME" > /dev/null 2>&1
+    echo "[fake preprocessing] done in ${SECONDS}s, $(du -sh Player-Data | cut -f1) in Player-Data/"
 
     for NET in $NETWORKS; do
         OUT="${OUT_ROOT}/${MODEL}/${NET}"
@@ -109,7 +115,10 @@ for MODEL in $MODELS; do
         echo "--- $MODEL / $NET -> $OUT"
         setup_network "$NET"
 
+        echo "  [online run] semi2k -F -v ... (log: $OUT/log.txt)"
+        SECONDS=0
         bash Scripts/semi2k.sh "$PROGRAM_NAME" -F -v > "$OUT/log.txt" 2>&1
+        echo "  [online run] done in ${SECONDS}s"
         cleanup_network
 
         # ---- breakdown.csv from "TimeN = s seconds (MB MB, R rounds)" ----
@@ -146,5 +155,5 @@ EOF
     done
 done
 
-python3 crown_breakdown_summary.py "$OUT_ROOT" || true
+python3 crown-results-breakdown/crown_breakdown_summary.py "$OUT_ROOT" || true
 echo "Done. Results in $OUT_ROOT/"
